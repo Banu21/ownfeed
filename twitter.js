@@ -18,6 +18,8 @@ app.use(express.json()); // Enable parsing of JSON body payloads
 const PORT = process.env.PORT || 3000;
 const LOG_FILE = path.join(__dirname, 'tweets.log');
 
+app.get('/health', (req, res) => res.json({ status: 'ok', stream: streamStatus }));
+
 // Global state
 let currentStream = null;
 let streamStatus = 'disconnected'; // 'connected', 'disconnected', 'reconnecting'
