@@ -51,7 +51,9 @@ jobs:
           git config --global user.email "github-actions@github.com"
           git clone https://x-access-token:${{ secrets.MANIFESTS_PAT }}@github.com/AthivaTechnology/athiva-eks-manifests.git
           cd athiva-eks-manifests
-          sed -i "s|image: $ECR_REGISTRY/$ECR_REPOSITORY:.*|image: $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG|g" \
+          sed -i \
+            -e "s|image: OWNFEED_IMAGE|image: $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG|g" \
+            -e "s|image: $ECR_REGISTRY/$ECR_REPOSITORY:.*|image: $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG|g" \
             ownfeed/main.yaml
           git add ownfeed/main.yaml
           git diff --staged --quiet && echo "No changes to commit" && exit 0
