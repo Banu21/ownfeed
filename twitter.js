@@ -63,8 +63,24 @@ async function handleIncomingTweet(formattedTweet) {
 
   const tweetUrl = `https://x.com/${formattedTweet.author.username}/status/${formattedTweet.id}`;
 
-  // Summarize the text using Claude via AIML API into thread chunks
-  const chunks = await summarizeTweetToThread(formattedTweet.text, formattedTweet.author.username, tweetUrl);
+  // Summarize and analyze the text using Claude via AIML API
+  const analysis = await summarizeTweetToThread(formattedTweet.text, formattedTweet.author.username, tweetUrl);
+  
+  if (analysis.isInappropriate) {
+    console.warn(`[System] Tweet by @${formattedTweet.author.username} was cancelled. Reason: ${analysis.reason}`);
+    
+    // Insert into database with a CANCELLED status label so there's an audit trail
+    try {
+      const combinedSummary = `[CANCELLED - Inappropriate: ${analysis.reason}]`;
+      const dbRowId = await insertTweetPost(formattedTweet, combinedSummary, tweetUrl);
+      console.log(`[Database] Cancelled tweet record stored in Neon. Row ID: ${dbRowId}`);
+    } catch (err) {
+      console.error('[Database] Failed to insert cancelled tweet record into Neon:', err.message);
+    }
+    return; // Cancel Bluesky posting
+  }
+
+  const chunks = analysis.chunks;
   
   // Append credit block to the last chunk of the thread (guaranteed to be inside the last chunk)
   const creditText = `\n\nSource: @${formattedTweet.author.username} on X\nOriginal Post:\n${tweetUrl}`;

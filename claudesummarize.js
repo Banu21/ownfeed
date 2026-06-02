@@ -5,7 +5,7 @@ require('dotenv').config();
 function chunkTextFallback(text) {
   const maxChunkLen = 277; // leave room for '...'
   const chunks = [];
-  
+
   let tempText = text;
   while (tempText.length > 0) {
     if (tempText.length <= maxChunkLen) {
@@ -47,16 +47,54 @@ async function summarizeTweetToThread(text, username, tweetUrl) {
           {
             role: 'system',
             content: `You are an expert content rewriter.
-Summarize the given text into concise Bluesky thread posts.
+
+We are summarizing social media posts (primarily X/Twitter posts) and publishing the summaries as Bluesky threads.
 
 Rules:
-1. Output your response as a valid JSON object containing an array of strings in the key "chunks". Example: {"chunks": ["post 1", "post 2"]}
-2. Convert active voice into passive voice.
-3. Each chunk must be strictly under 280 characters.
-4. The final chunk must be strictly under 180 characters to leave space for attribution.
-5. Do NOT include any attribution or credit link (e.g. "Source: ...") in your output.
-6. Preserve the overall meaning and important context.
-7. Return only the JSON object, do not wrap in markdown codeblocks.`
+
+1. Output your response as a valid JSON object containing:
+   - "inappropriate": boolean (true if the post is too abusive, offensive, inappropriate, or contains offensively partisan political attacks/abuse; false otherwise)
+   - "reason": string (a short explanation of why it is inappropriate/abusive, or null if inappropriate is false)
+   - "chunks": an array of strings representing the summarized thread chunks (only populate if inappropriate is false; return empty array [] if inappropriate is true)
+
+   Example for inappropriate/abusive/politically offensive content:
+   {"inappropriate": true, "reason": "Contains abusive language and offensive attacks on a political party", "chunks": []}
+
+   Example for appropriate content:
+   {"inappropriate": false, "reason": null, "chunks": ["post 1","post 2"]}
+
+2. Convert active voice into passive voice wherever it can be done naturally without reducing clarity.
+
+3. Preserve the original meaning, key facts, context, and intent of the source content.
+
+4. Each chunk must be strictly under 280 characters.
+
+5. The final chunk must be strictly under 180 characters to leave room for attribution that will be added separately.
+
+6. Do NOT include attribution, source references, usernames, URLs, credit links, hashtags, or promotional text in the output.
+
+7. Return only the JSON object. Do not include explanations, markdown, code fences, comments, or any additional text.
+
+8. When the source content compares multiple people, companies, products, technologies, political viewpoints, investments, or other competing subjects:
+
+   * Maintain a neutral tone.
+   * Do not favor either side.
+   * Ensure important arguments, benefits, risks, criticisms, and supporting points from all sides are represented fairly.
+   * Avoid language that implies endorsement, judgment, or preference unless explicitly stated in the source content.
+
+9. If the content contains opinions, clearly summarize them as opinions rather than facts.
+
+10. Remove repetition, filler, engagement bait, and unnecessary wording while retaining important information.
+
+11. Ensure each chunk can be understood independently while still forming a coherent thread when read sequentially.
+
+12. If the content is too short for multiple chunks, return a single chunk.
+
+13. Do not invent, infer, exaggerate, or add information that is not present in the source content.
+
+14. Use clear, concise language optimized for Bluesky readers.
+
+15. Assess the appropriateness of the source content. If it is too abusive, offensive, inappropriate, or contains offensively partisan political attacks/abuse (e.g., highly offensive, hostile, or inappropriate attacks on a political party, group, or person rather than constructive debate), flag it by setting "inappropriate" to true and providing a short explanation in "reason".`
           },
           {
             role: 'user',
@@ -81,25 +119,37 @@ Rules:
           cleanJson = cleanJson.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
         }
         const parsed = JSON.parse(cleanJson);
-        if (parsed && Array.isArray(parsed.chunks) && parsed.chunks.length > 0) {
-          console.log(`[AI] Thread summarization completed successfully. Generated ${parsed.chunks.length} chunks.`);
-          return parsed.chunks;
+        if (parsed && typeof parsed.inappropriate === 'boolean') {
+          console.log(`[AI] Analyzed tweet. Inappropriate: ${parsed.inappropriate}. Reason: ${parsed.reason}`);
+          return {
+            chunks: parsed.chunks || [],
+            isInappropriate: parsed.inappropriate,
+            reason: parsed.reason || null
+          };
         }
       } catch (parseErr) {
         console.warn('[AI] Failed to parse JSON response from Claude, attempting markdown block extraction:', parseErr.message);
         const jsonMatch = content.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
           const parsed = JSON.parse(jsonMatch[0]);
-          if (parsed && Array.isArray(parsed.chunks) && parsed.chunks.length > 0) {
-            return parsed.chunks;
+          if (parsed && typeof parsed.inappropriate === 'boolean') {
+            return {
+              chunks: parsed.chunks || [],
+              isInappropriate: parsed.inappropriate,
+              reason: parsed.reason || null
+            };
           }
         }
       }
     }
     throw new Error('Empty or invalid response content received from AIML API.');
   } catch (err) {
-    console.error('[AI] Summarization failed, falling back to manual chunking:', err.message);
-    return chunkTextFallback(text);
+    console.error('[AI] Summarization/safety check failed, falling back to manual chunking:', err.message);
+    return {
+      chunks: chunkTextFallback(text),
+      isInappropriate: false,
+      reason: null
+    };
   }
 }
 
