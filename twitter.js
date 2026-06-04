@@ -281,7 +281,7 @@ async function connectToTwitterStream() {
       'tweet.fields': ['created_at', 'public_metrics', 'entities', 'referenced_tweets', 'note_tweet', 'attachments'],
       'user.fields': ['profile_image_url', 'name', 'username', 'verified'],
       'expansions': ['author_id', 'attachments.media_keys'],
-      'media.fields': ['url', 'preview_image_url', 'type', 'media_key', 'variants', 'width', 'height', 'alt_text']
+      'media.fields': ['url', 'preview_image_url', 'type', 'media_key', 'variants', 'width', 'height', 'alt_text', 'duration_ms']
     });
 
     // Auto-reconnection settings
@@ -306,6 +306,12 @@ async function connectToTwitterStream() {
         const mediaObj = mediaObjects.find(m => m.media_key === key);
         if (!mediaObj) return null;
 
+        // Skip video if it is longer than 3 minutes (180,000 ms)
+        if ((mediaObj.type === 'video' || mediaObj.type === 'animated_gif') && mediaObj.duration_ms > 180000) {
+          console.log(`[Stream] Omitting video from tweet ${eventData.data.id} because its duration (${mediaObj.duration_ms} ms) exceeds 3 minutes.`);
+          return null;
+        }
+
         let url = mediaObj.url;
         if ((mediaObj.type === 'video' || mediaObj.type === 'animated_gif') && mediaObj.variants) {
           const mp4Variants = mediaObj.variants.filter(v => v.content_type === 'video/mp4');
@@ -323,7 +329,8 @@ async function connectToTwitterStream() {
           preview_image_url: mediaObj.preview_image_url || null,
           width: mediaObj.width || null,
           height: mediaObj.height || null,
-          alt_text: mediaObj.alt_text || ''
+          alt_text: mediaObj.alt_text || '',
+          duration_ms: mediaObj.duration_ms || null
         };
       }).filter(Boolean);
 
