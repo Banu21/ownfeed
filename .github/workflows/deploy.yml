@@ -1,0 +1,62 @@
+name: CI/CD - Build and Deploy to EKS
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  AWS_ACCOUNT_ID: 382625484581
+  AWS_IAM_ROLE: Github-acition-oicd
+  ECR_REPOSITORY: ownfeed
+  IMAGE_TAG: ${{ github.sha }}
+
+  
+jobs:
+  build-and-deploy:
+    name: Build, Push, and Update Manifests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/${{ env.AWS_IAM_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, tag, and push image to ECR
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker build -t $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG .
+          docker tag $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPOSITORY:latest
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+
+      - name: Update image tag in manifests repo
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions@github.com"
+          git clone https://x-access-token:${{ secrets.MANIFESTS_PAT }}@github.com/AthivaTechnology/athiva-eks-manifests.git
+          cd athiva-eks-manifests
+          sed -i \
+            -e "s|image: OWNFEED_IMAGE|image: $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG|g" \
+            -e "s|image: $ECR_REGISTRY/$ECR_REPOSITORY:.*|image: $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG|g" \
+            ownfeed/main.yaml
+          git add ownfeed/main.yaml
+          git diff --staged --quiet && echo "No changes to commit" && exit 0
+          git commit -m "chore: update ownfeed image to $IMAGE_TAG"
+          git push origin main

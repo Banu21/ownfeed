@@ -18,6 +18,8 @@ app.use(express.json()); // Enable parsing of JSON body payloads
 const PORT = process.env.PORT || 3000;
 const LOG_FILE = path.join(__dirname, 'tweets.log');
 
+app.get('/health', (req, res) => res.json({ status: 'ok', stream: streamStatus }));
+
 // Global state
 let currentStream = null;
 let streamStatus = 'disconnected'; // 'connected', 'disconnected', 'reconnecting'
@@ -61,8 +63,24 @@ async function handleIncomingTweet(formattedTweet) {
 
   const tweetUrl = `https://x.com/${formattedTweet.author.username}/status/${formattedTweet.id}`;
 
-  // Summarize the text using Claude via AIML API into thread chunks
-  const chunks = await summarizeTweetToThread(formattedTweet.text, formattedTweet.author.username, tweetUrl);
+  // Summarize and analyze the text using Claude via AIML API
+  const analysis = await summarizeTweetToThread(formattedTweet.text, formattedTweet.author.username, tweetUrl);
+  
+  if (analysis.isInappropriate) {
+    console.warn(`[System] Tweet by @${formattedTweet.author.username} was cancelled. Reason: ${analysis.reason}`);
+    
+    // Insert into database with a CANCELLED status label so there's an audit trail
+    try {
+      const combinedSummary = `[CANCELLED - Inappropriate: ${analysis.reason}]`;
+      const dbRowId = await insertTweetPost(formattedTweet, combinedSummary, tweetUrl);
+      console.log(`[Database] Cancelled tweet record stored in Neon. Row ID: ${dbRowId}`);
+    } catch (err) {
+      console.error('[Database] Failed to insert cancelled tweet record into Neon:', err.message);
+    }
+    return; // Cancel Bluesky posting
+  }
+
+  const chunks = analysis.chunks;
   
   // Append credit block to the last chunk of the thread (guaranteed to be inside the last chunk)
   const creditText = `\n\nSource: @${formattedTweet.author.username} on X\nOriginal Post:\n${tweetUrl}`;
@@ -263,7 +281,7 @@ async function connectToTwitterStream() {
       'tweet.fields': ['created_at', 'public_metrics', 'entities', 'referenced_tweets', 'note_tweet', 'attachments'],
       'user.fields': ['profile_image_url', 'name', 'username', 'verified'],
       'expansions': ['author_id', 'attachments.media_keys'],
-      'media.fields': ['url', 'preview_image_url', 'type', 'media_key', 'variants', 'width', 'height', 'alt_text']
+      'media.fields': ['url', 'preview_image_url', 'type', 'media_key', 'variants', 'width', 'height', 'alt_text', 'duration_ms']
     });
 
     // Auto-reconnection settings
@@ -288,6 +306,12 @@ async function connectToTwitterStream() {
         const mediaObj = mediaObjects.find(m => m.media_key === key);
         if (!mediaObj) return null;
 
+        // Skip video if it is longer than 3 minutes (180,000 ms)
+        if ((mediaObj.type === 'video' || mediaObj.type === 'animated_gif') && mediaObj.duration_ms > 180000) {
+          console.log(`[Stream] Omitting video from tweet ${eventData.data.id} because its duration (${mediaObj.duration_ms} ms) exceeds 3 minutes.`);
+          return null;
+        }
+
         let url = mediaObj.url;
         if ((mediaObj.type === 'video' || mediaObj.type === 'animated_gif') && mediaObj.variants) {
           const mp4Variants = mediaObj.variants.filter(v => v.content_type === 'video/mp4');
@@ -305,7 +329,8 @@ async function connectToTwitterStream() {
           preview_image_url: mediaObj.preview_image_url || null,
           width: mediaObj.width || null,
           height: mediaObj.height || null,
-          alt_text: mediaObj.alt_text || ''
+          alt_text: mediaObj.alt_text || '',
+          duration_ms: mediaObj.duration_ms || null
         };
       }).filter(Boolean);
 

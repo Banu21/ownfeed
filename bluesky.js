@@ -155,7 +155,7 @@ async function uploadUrlToBluesky(url, mimeType) {
     }
 
     const uploadData = await uploadRes.json();
-    console.log(`[Bluesky] Blob uploaded successfully. CID: ${uploadData.blob.ref['$link']}`);
+    console.log(`[Bluesky] Blob Uploaded successfully. CID: ${uploadData.blob.ref['$link']}`);
     return uploadData.blob; // returns the blob object
   } catch (err) {
     console.error(`[Bluesky] Failed to upload media blob:`, err.message);
